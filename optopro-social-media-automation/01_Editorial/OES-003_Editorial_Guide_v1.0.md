@@ -195,7 +195,7 @@ Kun kirjoittaja arvioi luonnoksen valmiutta editoriaaliseen katselmointiin, hän
 
 Tämä luku ei määrittele hyväksymiskriteerejä.
 
-Viralliset laadunvarmistuksen kriteerit ja hyväksymisportit määritellään OES-002 Editorial Governancessa sekä tulevassa OES-007 Editorial Review Process -dokumentissa.
+Viralliset laadunvarmistuksen kriteerit ja hyväksymisportit määritellään OES-002 Editorial Governancessa sekä tulevassa Editorial Review Process -dokumentissa.
 
 ## 17. Relationship to Future Documents
 

@@ -197,16 +197,16 @@ Tämä luku ei määrittele hyväksymiskriteerejä.
 
 Viralliset laadunvarmistuksen kriteerit ja hyväksymisportit määritellään OES-002 Editorial Governancessa sekä tulevassa OES-007 Editorial Review Process -dokumentissa.
 
-## 17. Relationship to Future OES Documents
+## 17. Relationship to Future Documents
 
-Tämä dokumentti toimii perustana seuraaville dokumenteille:
+Tämä dokumentti toimii perustana tuleville editoriaalisille ohjeille, kuten:
 
-- OES-004 Writing Framework
-- OES-005 Editorial Metadata Standard
-- OES-006 Channel Guidelines
-- OES-007 Editorial Review Process
+- kirjoituskehykset (Writing Frameworks)
+- kanavakohtaiset ohjeet (Channel Guidelines)
+- editoriaalinen katselmointiprosessi (Editorial Review Process)
+- mahdolliset metadata- ja jäljitettävyysmääritykset
 
-Niiden tulee täydentää tätä dokumenttia, mutta ne eivät saa olla ristiriidassa OES-001:n tai OES-002:n kanssa.
+Näiden dokumenttien tulee täydentää tätä dokumenttia, mutta ne eivät saa olla ristiriidassa OES-001 Editorial DNA:n tai OES-002 Editorial Governancen kanssa.
 
 ## 18. Closing Statement
 

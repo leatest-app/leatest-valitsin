@@ -22,3 +22,14 @@ earlier in this project specifically to remove generative AI from that
 component, per OES-002 Editorial Governance. The two must never be
 merged or conflated. `legacy_generator/` is the component being migrated
 here; `tehdas/` is untouched by this work.
+
+## Configuration (required environment variables)
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `OPENAI_API_KEY` | Yes | OpenAI API key. Read from the environment only — never hardcoded, logged, or returned in an HTTP response. Production value must come from Google Secret Manager via the Cloud Run secret-injection mechanism, not a plain environment variable literal. |
+| `OPENAI_MODEL` | No | Model identifier passed to `client.responses.create(model=...)`. **This is intentionally an environment variable, not a hardcoded value**, so the model can be changed later without a code deployment. If unset, falls back to the `DEFAULT_OPENAI_MODEL` constant in `main.py`, currently `"gpt-5.6"`. The fallback constant exists only as a safety default for local/test runs — production deployments should always set `OPENAI_MODEL` explicitly rather than relying on the code-level default. |
+
+No other environment variables were added or changed by this migration;
+`SPREADSHEET_ID` remains a module-level constant in `main.py`, matching
+the original Gemini implementation (not part of this task's scope).

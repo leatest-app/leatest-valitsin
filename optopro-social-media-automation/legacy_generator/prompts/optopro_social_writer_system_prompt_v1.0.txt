@@ -1,6 +1,20 @@
 SYSTEM PROMPT — Optopro Social Media Writer v1.0
 =================================================
 
+Document ID: legacy_generator/prompts/optopro_social_writer_system_prompt_v1.0.txt
+Version: 1.0
+Status: Draft for Product Owner Review
+Document Owner: Timo Juurinen
+Editorial Architect: ChatGPT
+Depends on: OES-001 Editorial DNA v1.0, OES-003 Editorial Guide v1.0 (Revision 1)
+
+Change Log:
+  v1.0 (2026-07-17) - Initial version. Derived verbatim from OES-001 v1.0
+  and OES-003 v1.0 (Revision 1); no new editorial wording authored.
+  Governance/scope-only sections (OES-001 §13; OES-003 §2, §3, §16, §17)
+  omitted as not writer-relevant -- flagged for review in the
+  implementation evidence package, not a change to any included section.
+
 PROVENANCE (not editorial content — technical note for reviewers):
 This prompt reproduces OES-001 Editorial DNA v1.0 and OES-003 Editorial
 Guide v1.0 verbatim, unmodified, from

@@ -50,9 +50,13 @@ class FakeOpenAIClient:
 
 
 class FakeSheets:
-    def __init__(self):
+    def __init__(self, append_response=None):
+        """append_response: override the raw API response for every append
+        call, to simulate a malformed/unconfirmed Sheets write. Defaults to
+        a realistic success response (1 row, full width, correct worksheet)."""
         self.appended = []
         self._op = None
+        self.append_response = append_response
 
     def values(self):
         return self
@@ -65,7 +69,36 @@ class FakeSheets:
         op, row = self._op
         assert op == "append"
         self.appended.append(row)
-        return {}
+        if self.append_response is not None:
+            return self.append_response
+        return {
+            "updates": {
+                "updatedRange": f"Schedule!A{len(self.appended) + 1}:J{len(self.appended) + 1}",
+                "updatedRows": 1,
+                "updatedColumns": len(row),
+            }
+        }
+
+
+class SequenceResponses:
+    """A responses.create() stand-in that returns/raises a different
+    outcome on each successive call, to test retry behaviour."""
+
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class SequenceOpenAIClient:
+    def __init__(self, outcomes):
+        self.responses = SequenceResponses(outcomes)
 
 
 def valid_response():
@@ -287,3 +320,99 @@ def test_laske_seuraavat_paivat_unchanged_next_tuesday_thursday(monkeypatch):
 def test_build_schedule_row_has_exactly_ten_values():
     row = main.build_schedule_row(TARGET_DATE, VALID_PUBLICATION, "READY", "note")
     assert len(row) == 10
+
+
+# --- Production hardening: Sheets append-response validation ---
+
+@pytest.mark.parametrize(
+    "bad_response",
+    [
+        {"updates": {"updatedRange": "Schedule!A2:J2", "updatedRows": 0, "updatedColumns": 10}},
+        {"updates": {"updatedRange": "Schedule!A2:J2", "updatedRows": 2, "updatedColumns": 10}},
+        {"updates": {"updatedRange": "Schedule!A2:J2", "updatedRows": 1, "updatedColumns": 9}},
+        {"updates": {"updatedRange": "Drafts!A2:J2", "updatedRows": 1, "updatedColumns": 10}},
+        {},  # no "updates" key at all
+    ],
+)
+def test_append_row_raises_on_unconfirmed_sheets_response(bad_response):
+    sheets = FakeSheets(append_response=bad_response)
+
+    with pytest.raises(main.GenerationFailure):
+        main.append_row(sheets, ["x"] * 10)
+
+
+def test_append_row_accepts_confirmed_response():
+    sheets = FakeSheets()
+    updates = main.append_row(sheets, ["x"] * 10)
+    assert updates["updatedRows"] == 1
+    assert updates["updatedColumns"] == 10
+    assert "Schedule" in updates["updatedRange"]
+
+
+def test_unconfirmed_sheets_response_prevents_generate_and_append_success():
+    bad_response = {"updates": {"updatedRange": "Schedule!A2:J2", "updatedRows": 0, "updatedColumns": 10}}
+    client = FakeOpenAIClient(response=valid_response())
+    sheets = FakeSheets(append_response=bad_response)
+
+    with pytest.raises(main.GenerationFailure):
+        main.generate_and_append(client, sheets, "gpt-5.6", "prompt", TARGET_DATE)
+
+
+# --- Production hardening: retry-once behaviour in main_tehdas ---
+
+def _setup_main_tehdas_env(monkeypatch, tmp_path, dates):
+    prompt_file = tmp_path / "prompt.txt"
+    prompt_file.write_text("prompt", encoding="utf-8")
+    monkeypatch.setattr(main, "PROMPT_PATH", prompt_file)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(main, "laske_seuraavat_paivat", lambda: dates)
+
+
+def test_retry_once_succeeds_after_first_failure(monkeypatch, tmp_path):
+    _setup_main_tehdas_env(monkeypatch, tmp_path, [TARGET_DATE])
+    fake_client = SequenceOpenAIClient([RuntimeError("transient API error"), valid_response()])
+    fake_sheets = FakeSheets()
+
+    with patch("main.google.auth.default", return_value=("creds", "project")), \
+         patch("main.build") as mock_build, \
+         patch("main.OpenAI", return_value=fake_client):
+        mock_build.return_value.spreadsheets.return_value = fake_sheets
+        message, status = main.main_tehdas(request=None)
+
+    assert status == 200
+    assert len(fake_client.responses.calls) == 2
+    assert len(fake_sheets.appended) == 1
+
+
+def test_retry_exhausted_after_two_failures_records_failure_not_ok(monkeypatch, tmp_path):
+    _setup_main_tehdas_env(monkeypatch, tmp_path, [TARGET_DATE])
+    fake_client = SequenceOpenAIClient([RuntimeError("fail 1"), RuntimeError("fail 2")])
+    fake_sheets = FakeSheets()
+
+    with patch("main.google.auth.default", return_value=("creds", "project")), \
+         patch("main.build") as mock_build, \
+         patch("main.OpenAI", return_value=fake_client):
+        mock_build.return_value.spreadsheets.return_value = fake_sheets
+        message, status = main.main_tehdas(request=None)
+
+    assert status == 500
+    assert len(fake_client.responses.calls) == 2
+    assert fake_sheets.appended == []
+    assert "OK" not in message
+
+
+# --- Production hardening: never report OK with zero publications created ---
+
+def test_empty_schedule_never_reports_ok(monkeypatch, tmp_path):
+    _setup_main_tehdas_env(monkeypatch, tmp_path, [])  # no target dates at all
+    fake_sheets = FakeSheets()
+
+    with patch("main.google.auth.default", return_value=("creds", "project")), \
+         patch("main.build") as mock_build, \
+         patch("main.OpenAI") as mock_openai:
+        mock_build.return_value.spreadsheets.return_value = fake_sheets
+        message, status = main.main_tehdas(request=None)
+
+    assert status == 500
+    assert "OK" not in message
+    assert fake_sheets.appended == []

@@ -168,7 +168,9 @@ def generate_publication(client, model: str, system_prompt: str) -> dict:
     except json.JSONDecodeError as e:
         raise GenerationFailure(f"Model response was not valid JSON: {e}") from e
 
-    return validate_structured_output(payload)
+    validated = validate_structured_output(payload)
+    logger.info("OpenAI response validated: all required fields present and non-empty.")
+    return validated
 
 
 def build_schedule_row(pvm, publication: dict, lopullinen_status: str, huomautus: str) -> list:
@@ -186,14 +188,44 @@ def build_schedule_row(pvm, publication: dict, lopullinen_status: str, huomautus
     ]
 
 
-def append_row(sheets, row: list) -> None:
-    sheets.values().append(
+def append_row(sheets, row: list) -> dict:
+    """Appends one row and validates that the Sheets API actually confirms
+    a one-row, full-width write into the expected worksheet. Raises
+    GenerationFailure (aborting this publication) if the response doesn't
+    confirm that -- see the forensic audit of the previous, unvalidated
+    version of this function.
+    """
+    result = sheets.values().append(
         spreadsheetId=SPREADSHEET_ID,
         range=f"{VALILEHDEN_NIMI}!A:J",
         valueInputOption="USER_ENTERED",
         insertDataOption="INSERT_ROWS",
         body={"values": [row]},
     ).execute()
+
+    updates = result.get("updates", {})
+    updated_range = updates.get("updatedRange", "")
+    updated_rows = updates.get("updatedRows")
+    updated_columns = updates.get("updatedColumns")
+
+    logger.info(
+        "Sheets write success: updatedRange=%s updatedRows=%s updatedColumns=%s",
+        updated_range, updated_rows, updated_columns,
+    )
+
+    if updated_rows != 1 or updated_columns != len(row):
+        raise GenerationFailure(
+            f"Sheets append did not confirm a full single-row write: "
+            f"updatedRange={updated_range!r} updatedRows={updated_rows!r} "
+            f"updatedColumns={updated_columns!r} (expected 1 row, {len(row)} columns)."
+        )
+    if VALILEHDEN_NIMI not in updated_range:
+        raise GenerationFailure(
+            f"Sheets append landed outside the expected worksheet "
+            f"{VALILEHDEN_NIMI!r}: updatedRange={updated_range!r}."
+        )
+
+    return updates
 
 
 def generate_and_append(client, sheets, model: str, system_prompt: str, pvm) -> dict:
@@ -254,18 +286,38 @@ def main_tehdas(request):
     results = []
     failures = []
 
+    max_attempts = 2  # one retry, per Product Owner production-hardening instruction
+
     for pvm in kohdepaivat:
-        logger.info("Generating publication for %s (model=%s)", pvm.isoformat(), model)
-        try:
-            outcome = generate_and_append(client, sheets, model, system_prompt, pvm)
+        outcome = None
+        last_error = None
+
+        for attempt in range(1, max_attempts + 1):
+            logger.info(
+                "Generating publication for %s (model=%s, attempt %d/%d)",
+                pvm.isoformat(), model, attempt, max_attempts,
+            )
+            try:
+                outcome = generate_and_append(client, sheets, model, system_prompt, pvm)
+                break
+            except GenerationFailure as e:
+                last_error = str(e)
+                logger.error(
+                    "Generation attempt %d/%d failed for %s: %s",
+                    attempt, max_attempts, pvm.isoformat(), e,
+                )
+            except Exception as e:
+                last_error = f"unexpected error: {e}"
+                logger.exception(
+                    "Unexpected error on attempt %d/%d for %s", attempt, max_attempts, pvm.isoformat()
+                )
+
+        if outcome is not None:
             results.append(outcome)
             logger.info("Row appended for %s: status=%s", outcome["date"], outcome["status"])
-        except GenerationFailure as e:
-            logger.error("Generation failed for %s: %s (no row appended)", pvm.isoformat(), e)
-            failures.append({"date": pvm.isoformat(), "reason": str(e)})
-        except Exception as e:
-            logger.exception("Unexpected error for %s (no row appended)", pvm.isoformat())
-            failures.append({"date": pvm.isoformat(), "reason": f"unexpected error: {e}"})
+        else:
+            logger.error("Generation failed for %s after %d attempts (no row appended)", pvm.isoformat(), max_attempts)
+            failures.append({"date": pvm.isoformat(), "reason": last_error})
 
         time.sleep(2)
 
@@ -277,4 +329,9 @@ def main_tehdas(request):
             500,
         )
 
+    if not results:
+        logger.error("No publications were created; refusing to report success.")
+        return "Virhe: ei yhtään julkaisua luotu.", 500
+
+    logger.info("Finished successfully: %d/%d julkaisua luotu.", len(results), len(kohdepaivat))
     return f"OK. Luotiin {len(results)} julkaisua.", 200
